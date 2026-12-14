@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
@@ -224,6 +225,69 @@ public class PathResourceLookupFunctionTests {
 		// Double encoded backslash traversal must not be decoded for a UrlResource location
 		expectEmpty(function, "/resources/%252E%252E%255Csecret.txt");
 		expectEmpty(function, "/resources/..%255Csecret.txt");
+	}
+
+	@Test // CVE-2026-22745
+	public void lookupChecksExistsFirst() {
+		AtomicBoolean existsCalled = new AtomicBoolean();
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File file = new File("/dev/my.txt") {
+			@Override
+			public boolean exists() {
+				existsCalled.set(true);
+				return false;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return false;
+			}
+		};
+		PathResourceLookupFunction function = new PathResourceLookupFunction("/resources/**", createLocation(file));
+		MockServerHttpRequest mockRequest = MockServerHttpRequest.get("https://localhost/resources/my.txt").build();
+		ServerRequest request = new DefaultServerRequest(MockServerWebExchange.from(mockRequest), Collections.emptyList());
+
+		StepVerifier.create(function.apply(request))
+				.expectComplete()
+				.verify();
+		assertThat(existsCalled).isTrue();
+		assertThat(canReadCalled).isFalse();
+	}
+
+	@Test // CVE-2026-22745
+	public void lookupChecksCanReadAfterExists() {
+		AtomicBoolean existsCalled = new AtomicBoolean();
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File file = new File("/dev/my.txt") {
+			@Override
+			public boolean exists() {
+				existsCalled.set(true);
+				return true;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return false;
+			}
+		};
+		PathResourceLookupFunction function = new PathResourceLookupFunction("/resources/**", createLocation(file));
+		MockServerHttpRequest mockRequest = MockServerHttpRequest.get("https://localhost/resources/my.txt").build();
+		ServerRequest request = new DefaultServerRequest(MockServerWebExchange.from(mockRequest), Collections.emptyList());
+
+		StepVerifier.create(function.apply(request))
+				.expectComplete()
+				.verify();
+		assertThat(existsCalled).isTrue();
+		assertThat(canReadCalled).isTrue();
+	}
+
+	private Resource createLocation(File relativeFile) {
+		return new FileSystemResource("/dev/") {
+			@Override
+			public Resource createRelative(String relativePath) {
+				return new FileSystemResource(relativeFile);
+			}
+		};
 	}
 
 	private void expectEmpty(PathResourceLookupFunction function, String requestUri) {

@@ -114,7 +114,7 @@ public class PathResourceResolver extends AbstractResourceResolver {
 				resourcePath = UriUtils.decode(resourcePath, StandardCharsets.UTF_8);
 			}
 			Resource resource = location.createRelative(resourcePath);
-			if (resource.isReadable()) {
+			if (resource.exists() && resource.isReadable()) {
 				if (checkResource(resource, location)) {
 					return Mono.just(resource);
 				}

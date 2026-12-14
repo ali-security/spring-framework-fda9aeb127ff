@@ -15,15 +15,18 @@
  */
 package org.springframework.web.reactive.resource;
 
+import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.FileUrlResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
@@ -154,8 +157,67 @@ public class PathResourceResolverTests {
 		assertThat(path).isNull();
 	}
 
+	@Test // CVE-2026-22745
+	public void resolveResourceChecksExistsFirst() {
+		AtomicBoolean existsCalled = new AtomicBoolean();
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File file = new File("/dev/my.txt") {
+			@Override
+			public boolean exists() {
+				existsCalled.set(true);
+				return false;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return false;
+			}
+		};
+		Resource location = createLocation(file);
+		List<Resource> locations = Collections.singletonList(location);
+		Resource actual = this.resolver.resolveResource(null, "my.txt", locations, null).block(TIMEOUT);
+
+		assertThat(actual).isNull();
+		assertThat(existsCalled).isTrue();
+		assertThat(canReadCalled).isFalse();
+	}
+
+	@Test // CVE-2026-22745
+	public void resolveResourceChecksCanReadAfterExists() {
+		AtomicBoolean existsCalled = new AtomicBoolean();
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File file = new File("/dev/my.txt") {
+			@Override
+			public boolean exists() {
+				existsCalled.set(true);
+				return true;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return false;
+			}
+		};
+		Resource location = createLocation(file);
+		List<Resource> locations = Collections.singletonList(location);
+		Resource actual = this.resolver.resolveResource(null, "my.txt", locations, null).block(TIMEOUT);
+
+		assertThat(actual).isNull();
+		assertThat(existsCalled).isTrue();
+		assertThat(canReadCalled).isTrue();
+	}
+
 	private Resource getResource(String filePath) {
 		return new ClassPathResource("test/" + filePath, getClass());
+	}
+
+	private Resource createLocation(File relativeFile) {
+		return new FileSystemResource("/dev/") {
+			@Override
+			public Resource createRelative(String relativePath) {
+				return new FileSystemResource(relativeFile);
+			}
+		};
 	}
 
 }
